@@ -51,6 +51,21 @@ App.dpt.app = (() => {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   const stamp = () => new Date().toISOString().slice(0, 10);
+  /** File name base: the pool name made file-safe, else `fallback`. */
+  const fileBase = fallback => pool.name.replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '') || fallback;
+
+  /** Header field: shows the pool name, Enter / blur saves, Esc reverts; the tab title follows. */
+  function initName() {
+    const inp = $('#pool-name');
+    const show = n => { if (document.activeElement !== inp) inp.value = n; document.title = n ? `${n} · DPT Sweep` : 'DPT Sweep'; };
+    App.events.on('pool-renamed', show);
+    inp.addEventListener('change', () => pool.setName(inp.value));
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') inp.blur();
+      else if (e.key === 'Escape') { inp.value = pool.name; inp.blur(); }
+    });
+    inp.addEventListener('blur', () => { inp.value = pool.name; });
+  }
 
   async function importPool(file) {
     try {
@@ -170,7 +185,7 @@ App.dpt.app = (() => {
   const ACTIONS = {
     'add-folder': () => pick('folder'),
     'add-files': () => pick('files'),
-    export: () => download(pool.exportJson(), `dpt-pool-${stamp()}.json`, 'application/json'),
+    export: () => download(pool.exportJson(), `${fileBase('dpt-pool')}-${stamp()}.json`, 'application/json'),
     import: () => pick('pool'),
     clear: () => { if (pool.shots.length && confirm('Remove all folders from the pool?')) pool.clear(); },
     help: () => $('#help').showModal(),
@@ -179,15 +194,18 @@ App.dpt.app = (() => {
     'copy-overlay': () => copyCanvas('#cv-overlay'),
     'copy-trend': () => copyCanvas('#cv-trend'),
     'copy-table': copyTable,
-    'export-csv': () => download(ui.tableText(','), `dpt-edges-${stamp()}.csv`, 'text/csv'),
+    'export-csv': () => download(ui.tableText(','), `${fileBase('dpt')}-edges-${stamp()}.csv`, 'text/csv'),
   };
 
   const KEYS = {
     a: () => pick('folder'),
+    n: () => { $('#pool-name').focus(); $('#pool-name').select(); },
     e: () => ui.cycleEdge(1),
     E: () => ui.cycleEdge(-1),
     f: () => ui.fitOverlay(),
     l: () => $('#tgl-logx').click(),
+    p: () => $('#tgl-lines').click(),
+    g: () => ui.splitGroups(),
     c: copyTable,
     '/': () => ui.focusFilter(),
     o: () => openInScope(ui.keyShots()),
@@ -229,7 +247,7 @@ App.dpt.app = (() => {
       const fn = KEYS[e.key];
       if (fn) { e.preventDefault(); fn(); }
     });
-    initDrop();
+    initDrop(); initName();
     await pool.restore();
     document.body.dataset.ready = '1';
   }

@@ -6,7 +6,7 @@ App.dpt.ui = (() => {
   const P = App.dpt.plot, U = App.util, pool = App.dpt.pool;
   const esc = U.escapeHtml;
   const PREFS_KEY = 'dpt-prefs';
-  const prefs = Object.assign({ edge: null, color: 'I', metric: 'slew1090', x: 'I', groups: ['Folder'], repeats: 'sd', logX: false, filter: '', sort: null, view: null, collapse: false, poolCollapse: false, poolFolders: false }, loadPrefs());
+  const prefs = Object.assign({ edge: null, color: 'I', metric: 'slew1090', x: 'I', groups: ['Folder'], repeats: 'sd', logX: false, lines: true, filter: '', sort: null, view: null, collapse: false, poolCollapse: false, poolFolders: false }, loadPrefs());
   if (typeof prefs.group === 'string') { prefs.groups = prefs.group ? [prefs.group] : []; delete prefs.group; }   // prefs before multi-key grouping
   let hover = null;              // shot id under the mouse (any view)
   const pinned = new Set();      // shot ids pinned by click
@@ -170,6 +170,7 @@ App.dpt.ui = (() => {
     renderGroupSelects(keys);
     $('#sel-repeats').value = prefs.repeats;
     $('#tgl-logx').classList.toggle('on', !!prefs.logX);
+    $('#tgl-lines').classList.toggle('on', prefs.lines !== false);
   }
   /**
    * Group by: one select per key in prefs.groups plus an empty one to add another key, so
@@ -582,6 +583,7 @@ App.dpt.ui = (() => {
   function fitOverlay() { prefs.view = null; savePrefs(); drawOverlay(); }
   function showTip(tip, mx, my, cv, html) {
     tip.innerHTML = html; tip.style.display = 'block';
+    tip.style.maxHeight = (cv.clientHeight - 8) + 'px';   // taller popups scroll inside the plot
     const W = cv.clientWidth, tw = tip.offsetWidth;
     tip.style.left = Math.max(4, mx + 14 + tw > W ? mx - 14 - tw : mx + 14) + 'px';
     tip.style.top = Math.max(4, my - 10 - tip.offsetHeight) + 'px';
@@ -626,12 +628,91 @@ App.dpt.ui = (() => {
       return { rows: list, g: gi.of(list[0]), x: mean(xs), y: mean(ys), xs, ys, xe: bar(xs), ye: bar(ys) };
     });
   }
+  /**
+   * The one parameter that best separates curves still mixed on one trend line (e.g. Group by VCC
+   * while RHR also varies, so the line zigzags between setups). X is cut into SPLIT_BINS bins (log when
+   * Log X is on); within each (line, bin) the per-value means of a candidate key differ by a gap. The
+   * score is the row-weighted mean gap. It is suggested only when it clears SPLIT_MIN of the plotted
+   * Y range and SPLIT_NOISE × the shot-to-shot scatter (sd of y among rows that share line, bin and
+   * all parameters), so a key that barely moves the curves (e.g. a 680 Ω vs 1 MΩ pull-down) is left
+   * out. One key at a time: after applying it, the next one is judged on the finer lines.
+   */
+  const SPLIT_BINS = 12, SPLIT_MIN = 0.05, SPLIT_NOISE = 2;
+  /** Gap of every candidate key over these rows, largest first: { key, gap, noise, yRange }. */
+  function scoreSplits(rows, gi, xk, yOf, logX) {
+    const cand = pool.paramKeys().filter(k => !k.builtin && k.key !== xk && !prefs.groups.includes(k.key)).map(k => k.key);
+    if (!cand.length || rows.length < 4) return [];
+    const t = r => logX ? Math.log10(r.p[xk]) : r.p[xk], ts = rows.map(t), ys = rows.map(yOf);
+    const t0 = Math.min(...ts), dt = (Math.max(...ts) - t0) / SPLIT_BINS || 1;
+    const yRange = Math.max(...ys) - Math.min(...ys);
+    if (!(yRange > 0)) return [];
+    const cell = rows.map((r, i) => `${gi.of(r)}|${Math.min(SPLIT_BINS - 1, Math.floor((ts[i] - t0) / dt))}`);
+    const val = (r, k) => JSON.stringify(r.p[k] ?? null);
+    // shot-to-shot scatter: pooled sd within (line, bin, all parameters)
+    const fine = new Map();
+    rows.forEach((r, i) => { const id = cell[i] + cand.map(k => val(r, k)).join(); if (!fine.has(id)) fine.set(id, []); fine.get(id).push(ys[i]); });
+    let ss = 0, dof = 0;
+    for (const a of fine.values()) if (a.length > 1) { const mu = a.reduce((s, v) => s + v, 0) / a.length; ss += a.reduce((s, v) => s + (v - mu) ** 2, 0); dof += a.length - 1; }
+    const noise = dof ? Math.sqrt(ss / dof) : 0, out = [];
+    for (const k of cand) {
+      const cells = new Map();                    // (line, bin) -> value -> [sum, n]
+      rows.forEach((r, i) => {
+        if (!cells.has(cell[i])) cells.set(cell[i], new Map());
+        const m = cells.get(cell[i]), v = val(r, k), s = m.get(v) || [0, 0];
+        s[0] += ys[i]; s[1]++; m.set(v, s);
+      });
+      let wg = 0, w = 0;
+      for (const m of cells.values()) {
+        if (m.size < 2) continue;
+        const means = [...m.values()].map(([s, n]) => s / n), n = [...m.values()].reduce((a, [, c]) => a + c, 0);
+        wg += n * (Math.max(...means) - Math.min(...means)); w += n;
+      }
+      if (w) out.push({ key: k, gap: wg / w, noise, yRange });
+    }
+    return out.sort((a, b) => b.gap - a.gap);
+  }
+  function bestSplit(rows, gi, xk, yOf, logX) {
+    const s = scoreSplits(rows, gi, xk, yOf, logX).find(s => s.gap >= SPLIT_MIN * s.yRange && s.gap >= SPLIT_NOISE * s.noise);
+    return s ? Object.assign(s, { frac: s.gap / s.yRange }) : null;
+  }
+  /**
+   * Point popup: every key that still varies along this point's line, ranked by gap on this line
+   * alone and without thresholds, so a small but real split (lost against the whole plot's Y range)
+   * can still be picked. Each button adds the key to Group by.
+   */
+  function lineSplitHtml(g) {
+    const a = tr.args;
+    if (!a) return '';
+    const list = scoreSplits(a.rows.filter(r => a.gi.of(r) === g), a.gi, a.xk, a.yOf, a.logX).slice(0, 5);
+    if (!list.length) return '';
+    const f = v => `${Number(v.toPrecision(2))}${tr.unit ? ' ' + tr.unit : ''}`;
+    return `<div class="split-choices"><span class="muted">Split this line by:</span>${list.map(s => {
+      const r = s.noise ? s.gap / s.noise : Infinity, weak = r < SPLIT_NOISE;
+      return `<button data-tip="split" data-key="${esc(s.key)}" class="${weak ? 'weak' : ''}" title="On this line, curves for different ${esc(s.key)} differ by ${f(s.gap)} on average${s.noise ? ` (${r.toFixed(1)}× the shot-to-shot scatter ${f(s.noise)}${weak ? ', may be noise' : ''})` : ''}. Adds ${esc(s.key)} to Group by">${esc(s.key)} <span class="muted">${f(s.gap)}</span></button>`;
+    }).join('')}</div>`;
+  }
+  function renderSplit(s) {
+    tr.split = s;
+    const b = $('#btn-split');
+    b.hidden = !s;
+    if (!s) return;
+    const f = v => `${Number(v.toPrecision(2))}${tr.unit ? ' ' + tr.unit : ''}`;
+    b.textContent = `Split by ${s.key}`;
+    b.title = `Lines mix folders with different ${s.key}; their curves differ by ${f(s.gap)} on average ` +
+      `(${Math.round(s.frac * 100)} % of the Y range, shot-to-shot scatter ${f(s.noise)}). Add ${s.key} to Group by (G)`;
+  }
+  /** Add the suggested key to Group by (button / G). */
+  function splitGroups() {
+    if (!tr.split) return;
+    prefs.groups = [...prefs.groups, tr.split.key]; savePrefs();
+    renderGroupSelects(pool.paramKeys()); drawTrend();
+  }
   /** Full trend redraw: points, scales and groups go into tr.model, then paintTrend (all hover needs). */
   function drawTrend() {
     const { w, h } = P.fit($('#cv-trend'));
     const m = metric(prefs.metric), xk = prefs.x, xi = keyInfo(xk);
     const rows = visRows().filter(r => isFinite(r.p[xk]) && r.p[xk] !== null && isFinite(r.edge[m.key]) && r.edge[m.key] !== null);
-    if (!rows.length || !xi) { tr.model = null; tr.msg = pool.shots.length ? 'No values for this metric' : ''; paintTrend(); return; }
+    if (!rows.length || !xi) { renderSplit(null); tr.model = null; tr.msg = pool.shots.length ? 'No values for this metric' : ''; paintTrend(); return; }
     const logX = prefs.logX && rows.every(r => r.p[xk] > 0);
     const ru = m.rate ? rateUnit(Math.max(...rows.map(r => Math.abs(r.edge[m.key])))) : null;
     const yOf = r => r.edge[m.key] * (ru ? ru.mult : 1);
@@ -652,6 +733,8 @@ App.dpt.ui = (() => {
     for (const list of groups.values()) list.sort((a, b) => a.x - b.x);
     tr.model = { w, h, A, sx, sy, axes, groups, gi, logX };
     tr.unit = ru ? ru.u : m.unit; tr.mult = ru ? ru.mult : 1;
+    tr.args = { rows, gi, xk, yOf, logX };
+    renderSplit(bestSplit(rows, gi, xk, yOf, logX));
     paintTrend();
   }
   function paintTrend() {
@@ -666,9 +749,11 @@ App.dpt.ui = (() => {
     for (const [g, list] of groups) {
       const color = P.CATEGORICAL[g] || P.INK.fg2, shape = P.MARKERS[g] || 'circle';
       ctx.globalAlpha = em ? 0.45 : 1;
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath();
-      list.forEach((p, k) => { const X = sx(p.x), Y = sy(p.y); if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
-      ctx.stroke();
+      if (prefs.lines !== false) {   // off = point cloud
+        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath();
+        list.forEach((p, k) => { const X = sx(p.x), Y = sy(p.y); if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
+        ctx.stroke();
+      }
       for (const p of list) {
         const X = sx(p.x), Y = sy(p.y), hi = p.rows.some(r => isHi(r.shot.id));
         ctx.globalAlpha = em && !hi ? 0.45 : 1;
@@ -690,16 +775,22 @@ App.dpt.ui = (() => {
     }
     ctx.globalAlpha = 1;
     ctx.restore();
-    if (prefs.groups.length && gi.cats.length > 1) {
+    // legend: only the lines drawn now (a filter or hidden shots drop some), each keeps its colour;
+    // colours come from the index over all shots, so filtering does not recolour the lines
+    const drawn = [...groups.keys()].sort((a, b) => a - b);
+    tr.legend = [];
+    if (prefs.groups.length && (drawn.length > 1 || gi.cats.length > 1)) {
       ctx.save(); ctx.font = '11px system-ui, "Segoe UI", sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-      const items = gi.cats.slice(0, 8), more = gi.cats.length - items.length;
-      if (more) items.push(`+ ${more} more (grey)`);
-      const wMax = Math.max(...items.map(c => ctx.measureText(c).width)) + 24;
+      const shown = drawn.filter(g => g < P.CATEGORICAL.length), more = drawn.length - shown.length;
+      const items = shown.map(g => ({ g, text: gi.cats[g] }));
+      if (more) items.push({ g: -1, text: `+ ${more} more (grey)` });
+      tr.legend = items.map(c => c.text);
+      const wMax = Math.max(...items.map(c => ctx.measureText(c.text).width)) + 24;
       const x = A.x + A.w - wMax - 10, y = A.y + 12;
       legendBox(ctx, x - 6, y - 9, wMax + 12, items.length * 16 + 4);
       items.forEach((c, k) => {
-        P.marker(ctx, P.MARKERS[k] || 'circle', x + 6, y + k * 16, 4); ctx.fillStyle = P.CATEGORICAL[k] || P.INK.fg2; ctx.fill();
-        ctx.fillStyle = P.INK.fg; ctx.fillText(c, x + 16, y + k * 16);
+        P.marker(ctx, P.MARKERS[c.g] || 'circle', x + 6, y + k * 16, 4); ctx.fillStyle = P.CATEGORICAL[c.g] || P.INK.fg2; ctx.fill();
+        ctx.fillStyle = P.INK.fg; ctx.fillText(c.text, x + 16, y + k * 16);
       });
       ctx.restore();
     }
@@ -743,7 +834,7 @@ App.dpt.ui = (() => {
     const open = ids.length < 2 ? '<button data-tip="open" title="Open in the analyzer (O)">Open in scope view</button>' : '';
     showTip(tip, mx, my, $('#cv-trend'), trendTipHtml(hit) + `<div class="tip-acts">
       <button data-tip="hide" title="Hide all shots of ${n > 1 ? 'the folders' : 'the folder'} of this point from plots and table for now (Unhide on the folder or Shift+H shows them again)">Hide ${n > 1 ? `these ${n} folders` : 'folder'}</button>
-      ${open}<button data-tip="reveal" title="Scroll the folder list to this shot">Show in list</button></div>` + (ids.length < 2 ? '' : openChoices(hit.rows, 'tip')));
+      ${open}<button data-tip="reveal" title="Scroll the folder list to this shot">Show in list</button></div>` + lineSplitHtml(hit.pt.g) + (ids.length < 2 ? '' : openChoices(hit.rows, 'tip')));
   }
   /** Buttons to open one run of a repeat point in the analyzer, or all their switch nodes in one plot. */
   function openChoices(rows, attr) {
@@ -774,6 +865,7 @@ App.dpt.ui = (() => {
       if (!a || !ids) return;
       if (a === 'hide') { hideShots(folderShots(ids)); return; }
       closeTip();
+      if (a === 'split') { prefs.groups = [...prefs.groups, b.dataset.key]; savePrefs(); renderGroupSelects(pool.paramKeys()); drawTrend(); return; }
       if (a === 'open') App.dpt.app.openInScope(ids);
       else if (a === 'open-one') App.dpt.app.openInScope([b.dataset.id]);
       else if (a === 'open-all') App.dpt.app.openInScope(ids, true);
@@ -1139,6 +1231,33 @@ App.dpt.ui = (() => {
     prefs.view = null; savePrefs(); renderAll();
   }
 
+  /** Pool column width (prefs.poolW, px; null = CSS default). The plots redraw via their ResizeObserver. */
+  function applyPoolW() {
+    const w = prefs.poolW ? Math.round(Math.min(Math.max(prefs.poolW, 200), window.innerWidth * 0.5)) : null;
+    if (w) document.documentElement.style.setProperty('--pool-w', w + 'px');
+    else document.documentElement.style.removeProperty('--pool-w');
+  }
+  function initPoolSplitter() {
+    const sp = $('#pool-splitter');
+    let active = false;
+    applyPoolW();
+    sp.addEventListener('pointerdown', e => { if (e.button === 0) { active = true; sp.setPointerCapture(e.pointerId); sp.classList.add('active'); } });
+    sp.addEventListener('pointermove', e => {
+      if (!active) return;
+      prefs.poolW = e.clientX - $('main.dpt').getBoundingClientRect().left; applyPoolW();
+    });
+    const end = () => { if (!active) return; active = false; sp.classList.remove('active'); savePrefs(); };
+    sp.addEventListener('pointerup', end);
+    sp.addEventListener('pointercancel', end);
+    sp.addEventListener('dblclick', () => { prefs.poolW = null; applyPoolW(); savePrefs(); });
+    sp.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault(); e.stopPropagation();
+      prefs.poolW = $('.pool').getBoundingClientRect().width + (e.key === 'ArrowRight' ? 20 : -20);
+      applyPoolW(); savePrefsSoon();
+    });
+  }
+
   function init() {
     if (prefs.settings) pool.setSettings(prefs.settings);
     onSelect('#sel-edge', 'edge');
@@ -1146,8 +1265,10 @@ App.dpt.ui = (() => {
     onSelect('#sel-metric', 'metric', () => { drawTrend(); syncHighlight(false); });   // status line shows the metric
     onSelect('#sel-x', 'x', () => { renderSelects(); drawTrend(); });                 // group options exclude x
     initGroupSelects(); onSelect('#sel-repeats', 'repeats', drawTrend);
+    $('#btn-split').addEventListener('click', splitGroups);
     $('#tgl-logx').addEventListener('click', () => { prefs.logX = !prefs.logX; savePrefs(); renderSelects(); drawTrend(); });
-    initPoolEvents(); initOverlayEvents(); initTrendEvents(); initTableEvents(); initSettings(); initMenu(); initFilter();
+    $('#tgl-lines').addEventListener('click', () => { prefs.lines = prefs.lines === false; savePrefs(); renderSelects(); paintTrend(); });
+    initPoolEvents(); initOverlayEvents(); initTrendEvents(); initTableEvents(); initSettings(); initMenu(); initFilter(); initPoolSplitter();
     App.events.on('pool-changed', renderAll);
     App.events.on('toast', toast);
     new ResizeObserver(U.debounce(() => { drawOverlay(); drawTrend(); }, 50)).observe($('.plots'));
@@ -1155,8 +1276,8 @@ App.dpt.ui = (() => {
 
   /** For tools/dpt_ui_test.ps1: hover / pin state and the trend points as drawn (CSS px in #cv-trend). */
   const debug = () => ({ hover, pinned: [...pinned], hidden: [...tmpHidden], tip: tipLock && tipLock.ids,
-    trend: tr.pts.map(p => ({ id: p.r.shot.id, X: p.X, Y: p.Y, y: p.y, n: p.rows.length })), groups: groupInfo().cats });
+    trend: tr.pts.map(p => ({ id: p.r.shot.id, X: p.X, Y: p.Y, y: p.y, n: p.rows.length })), groups: groupInfo().cats, legend: tr.legend || [], split: tr.split ? tr.split.key : null });
 
-  return { init, prefs, debug, flush, renderAll, toast, openBatchDialog, tableText, fitOverlay, zoomOverlay, panOverlay, cycleEdge, unpinAll, togglePin, keyShots, overlayWindow, focusFilter, compileFilter,
+  return { init, prefs, debug, flush, renderAll, toast, openBatchDialog, tableText, fitOverlay, zoomOverlay, panOverlay, cycleEdge, unpinAll, togglePin, splitGroups, bestSplit, keyShots, overlayWindow, focusFilter, compileFilter,
     hideShots, hideKeyShots, unhideAll, METRICS };
 })();

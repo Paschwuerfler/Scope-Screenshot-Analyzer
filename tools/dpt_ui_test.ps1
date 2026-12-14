@@ -122,6 +122,43 @@ try {
   Check 'group selects Rg, Folder, + empty' ($s -eq 'Rg,Folder,') $s
   Invoke-CdpJs $sess "($setGroupJs)(1, '')" | Out-Null
   Check 'removing the second key' ((Invoke-CdpJs $sess 'App.dpt.ui.prefs.groups.join(",")') -eq 'Rg')
+  Check 'no split hint when lines are clean' (Invoke-CdpJs $sess 'document.getElementById("btn-split").hidden')
+
+  # --- group by Vdc (same for both folders): lines mix Rg 10 and 22, but both folders hold the same
+  # data, so the curves do not separate and no split is suggested; G then does nothing
+  Invoke-CdpJs $sess "($setGroupJs)(0, 'Vdc')" | Out-Null
+  $sp = Invoke-CdpJs $sess 'JSON.stringify({ split: App.dpt.ui.debug().split, shown: !document.getElementById("btn-split").hidden })'
+  Check 'no split for a key that does not move the curves' ($sp -eq '{"split":null,"shown":false}') $sp
+  Send-CdpKey $sess 'g' 'KeyG' 71
+  Check 'G without a suggestion keeps Group by' ((Invoke-CdpJs $sess 'App.dpt.ui.prefs.groups.join(",")') -eq 'Vdc')
+  # the point popup still offers Rg for this line (no thresholds); clicking it splits
+  $pt = Invoke-CdpJs $sess '(() => { const p = App.dpt.ui.debug().trend[5], r = document.getElementById("cv-trend").getBoundingClientRect(); return [r.left + p.X, r.top + p.Y]; })()'
+  Send-CdpMouse $sess 'mousePressed' $pt[0] $pt[1]; Send-CdpMouse $sess 'mouseReleased' $pt[0] $pt[1]
+  $sb = Invoke-CdpJs $sess '[...document.querySelectorAll("#tip-trend [data-tip=split]")].map(b => b.dataset.key).join(",")'
+  Check 'point popup offers Split this line by Rg' ($sb -eq 'Rg') $sb
+  Invoke-CdpJs $sess 'document.querySelector("#tip-trend [data-tip=split]").click(); true' | Out-Null
+  $sp = Invoke-CdpJs $sess 'JSON.stringify({ groups: App.dpt.ui.prefs.groups, tip: document.getElementById("tip-trend").classList.contains("locked") && document.getElementById("tip-trend").style.display !== "none" })'
+  Check 'popup split adds Rg and closes' ($sp -eq '{"groups":["Vdc","Rg"],"tip":false}') $sp
+  Invoke-CdpJs $sess 'App.dpt.ui.unpinAll(); true' | Out-Null
+  Invoke-CdpJs $sess "($setGroupJs)(1, '')" | Out-Null
+  # scoring on synthetic rows (Group by Vdc): Rg shifts y by 5 -> suggested; by 0.3 (< 5 % of range) -> not
+  $sp = Invoke-CdpJs $sess @'
+(() => { const mk = d => { const rows = [];
+    for (let i = 1; i <= 20; i++) for (const rg of [10, 22]) rows.push({ p: { I: i, Rg: rg, Vdc: 24 }, y: 10 + i + (rg === 22 ? d : 0) + (i % 3) * 0.05 });
+    return App.dpt.ui.bestSplit(rows, { of: () => 0 }, 'I', r => r.y, false); };
+  const a = mk(5), b = mk(0.3); return JSON.stringify({ a: a && a.key, gap: a && Math.round(a.gap), b }); })()
+'@
+  Check 'synthetic: big gap suggests Rg, small gap none' ($sp -eq '{"a":"Rg","gap":5,"b":null}') $sp
+  Invoke-CdpJs $sess "($setGroupJs)(0, 'Rg')" | Out-Null
+  Check 'back to Group by Rg' ((Invoke-CdpJs $sess 'App.dpt.ui.prefs.groups.join(",")') -eq 'Rg')
+  # --- Lines toggle (P): point cloud keeps the points
+  $n0 = Invoke-CdpJs $sess 'App.dpt.ui.debug().trend.length'
+  Send-CdpKey $sess 'p' 'KeyP' 80
+  $lp = Invoke-CdpJs $sess 'JSON.stringify({ lines: App.dpt.ui.prefs.lines, on: document.getElementById("tgl-lines").classList.contains("on"), n: App.dpt.ui.debug().trend.length })'
+  Check 'P turns lines off, points stay' ($lp -eq "{`"lines`":false,`"on`":false,`"n`":$n0}") $lp
+  Shot $sess 'dpt_point_cloud.png'
+  Send-CdpKey $sess 'p' 'KeyP' 80
+  Check 'P turns lines back on' (Invoke-CdpJs $sess 'App.dpt.ui.prefs.lines === true')
 
   # --- ringing frequency: Y metric and table column right after ringing pk-pk
   Set-Select $sess 'sel-metric' 'fRing'
@@ -151,6 +188,8 @@ try {
   & $setF 'rg = 10'
   $f = Invoke-CdpJs $sess 'JSON.stringify({ rows: document.querySelectorAll("#tbl tbody tr").length, pts: App.dpt.ui.debug().trend.length, struck: document.querySelectorAll(".shot.filtered").length, title: document.getElementById("tbl-title").textContent })' | ConvertFrom-Json
   Check 'Rg=10 filters table, trend and pool list' ($f.rows -eq 20 -and $f.pts -eq 20 -and $f.struck -eq 20 -and $f.title -match '20 of 40') ($f | ConvertTo-Json -Compress)
+  $lg = Invoke-CdpJs $sess 'App.dpt.ui.debug().legend.join("|")'
+  Check 'legend lists only the drawn line' ($lg -eq 'Rg = 10') $lg
   # per folder: shots passing the filter; Folders only hides the shot lists
   & $setF 'rg = 10 I>10A'
   Invoke-CdpJs $sess 'document.getElementById("tgl-pool-folders").click(); true' | Out-Null
@@ -170,6 +209,8 @@ try {
   Invoke-CdpJs $sess 'document.getElementById("flt").focus(); true' | Out-Null
   Send-CdpKey $sess 'Escape' 'Escape' 27
   Check 'Esc clears the filter' ((Invoke-CdpJs $sess 'App.dpt.ui.prefs.filter') -eq '' -and (Invoke-CdpJs $sess 'App.dpt.ui.debug().trend.length') -eq 40)
+  $lg = Invoke-CdpJs $sess 'App.dpt.ui.debug().legend.join("|")'
+  Check 'legend back to both lines' ($lg -eq 'Rg = 10|Rg = 22') $lg
   Invoke-CdpJs $sess 'document.activeElement.blur(); true' | Out-Null
 
   # --- right-click a table row -> context menu -> open the shot in the analyzer tab
@@ -277,6 +318,21 @@ try {
   $sc = Invoke-CdpJs $sess 'App.dpt.pool.batches.map(b => (b.params.find(p => p.key === "SC") || {}).value).join(",")'
   Check 'default filled into the earlier folder' ($sc -eq '3,1') $sc
 
+  # --- pool name: N focuses the header field, typing + Enter saves; Esc reverts; export carries it
+  Check 'cleared pool has no name' ((Invoke-CdpJs $sess 'App.dpt.pool.name + "|" + document.title') -eq '|DPT Sweep')
+  Send-CdpMouse $sess 'mouseMoved' 10 990
+  Send-CdpKey $sess 'n' 'KeyN' 78
+  Check 'N focuses the pool name' (Invoke-CdpJs $sess 'document.activeElement.id === "pool-name"')
+  Invoke-Cdp $sess 'Input.insertText' @{ text = 'NOR45A24 Rg sweep' } | Out-Null
+  Send-CdpKey $sess 'Enter' 'Enter' 13
+  $nm = Invoke-CdpJs $sess 'App.dpt.pool.name + "|" + document.title.replace(/\u00b7/g, "-") + "|" + JSON.parse(App.dpt.pool.exportJson()).name'
+  Check 'pool renamed (title, export)' ($nm -eq 'NOR45A24 Rg sweep|NOR45A24 Rg sweep - DPT Sweep|NOR45A24 Rg sweep') $nm
+  Send-CdpKey $sess 'n' 'KeyN' 78
+  Invoke-Cdp $sess 'Input.insertText' @{ text = 'typo' } | Out-Null
+  Send-CdpKey $sess 'Escape' 'Escape' 27
+  $nm = Invoke-CdpJs $sess 'App.dpt.pool.name + "|" + document.getElementById("pool-name").value + "|" + (document.activeElement.id || "")'
+  Check 'Esc reverts the name' ($nm -eq 'NOR45A24 Rg sweep|NOR45A24 Rg sweep|') $nm
+
   # --- hide a folder, reload, everything restored
   Invoke-CdpJs $sess 'document.querySelectorAll(".batch summary input")[1].click(); true' | Out-Null
   Wait-Cdp $sess 'App.dpt.ui.debug().trend.length === 20' 10
@@ -286,7 +342,11 @@ try {
   Wait-Cdp $sess 'document.body.dataset.ready === "1" && App.dpt.pool.shots.length === 42' 30
   $st = Invoke-CdpJs $sess 'JSON.stringify({ edge: App.dpt.ui.prefs.edge, metric: App.dpt.ui.prefs.metric, group: App.dpt.ui.prefs.groups.join(), pts: App.dpt.ui.debug().trend.length, hidden: App.dpt.pool.shots.filter(s => s.hidden).length })'
   Check 'reload restores pool and view' ($st -eq '{"edge":"fall1","metric":"ringPP","group":"Rg","pts":20,"hidden":21}') $st
+  $nm = Invoke-CdpJs $sess 'App.dpt.pool.name + "|" + document.getElementById("pool-name").value'
+  Check 'reload restores the pool name' ($nm -eq 'NOR45A24 Rg sweep|NOR45A24 Rg sweep') $nm
   Shot $sess 'dpt_reloaded.png'
+  $nm = Invoke-CdpJs $sess '(async () => { const j = App.dpt.pool.exportJson(); await App.dpt.pool.importJson(j, true); return App.dpt.pool.name + "|" + App.dpt.pool.shots.length; })()'
+  Check 'replacing import takes over the file name' ($nm -eq 'NOR45A24 Rg sweep|42') $nm
 } finally { Stop-CdpSession $sess }
 
 if ($fails) { Write-Host "FAILED $fails check(s)"; exit 1 } else { Write-Host 'ALL PASSED' }

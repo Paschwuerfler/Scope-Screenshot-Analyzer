@@ -3,19 +3,22 @@
 //
 // batch = { id, name, params: [{ key, text, value (SI number or null), unit }], roles: { sw, cur }, added }
 // shot  = { id, batchId, label, files: [{ name, text }], current (override, A) | null, hidden }
+// name  = pool name (meta store, shown in the header, written to exports); '' = unnamed.
 // Runtime only (never stored): shot.cols (parsed channels by id), shot.res (App.dpt.edges.analyze).
 App.dpt.pool = (() => {
-  const DB_NAME = 'scope-dpt-pool', DB_VERSION = 1;
+  const DB_NAME = 'scope-dpt-pool', DB_VERSION = 2;
   const SHOT_RE = /^(.*?)[_\- ]?(?:C|CH)([1-4])\.(csv|txt|tsv|dat)$/i;
-  let batches = [], shots = [], settings = Object.assign({}, App.dpt.edges.DEFAULTS);
+  let name = '', batches = [], shots = [], settings = Object.assign({}, App.dpt.edges.DEFAULTS);
   let dbp = null;
 
   function db() {
     if (!dbp) dbp = new Promise((res, rej) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
-        req.result.createObjectStore('batches', { keyPath: 'id' });
-        req.result.createObjectStore('shots', { keyPath: 'id' });
+        const d = req.result, has = n => d.objectStoreNames.contains(n);
+        if (!has('batches')) d.createObjectStore('batches', { keyPath: 'id' });
+        if (!has('shots')) d.createObjectStore('shots', { keyPath: 'id' });
+        if (!has('meta')) d.createObjectStore('meta');   // out-of-line keys: 'name'
       };
       req.onsuccess = () => res(req.result);
       req.onerror = () => rej(req.error);
@@ -153,8 +156,17 @@ App.dpt.pool = (() => {
     await putShots(list);
     App.events.emit('pool-changed');
   }
+  /** Rename the pool (saved at once; 'pool-renamed', not 'pool-changed', so nothing is re-rendered). */
+  async function setName(n) {
+    n = String(n || '').trim();
+    if (n === name) return;
+    name = n;
+    App.events.emit('pool-renamed', name);
+    await tx('meta', 'readwrite', st => st.put(name, 'name')).catch(report);
+  }
   async function clear() {
     batches = []; shots = [];
+    await setName('');
     await tx('batches', 'readwrite', st => st.clear()).catch(report);
     await tx('shots', 'readwrite', st => st.clear()).catch(report);
     App.events.emit('pool-changed');
@@ -168,7 +180,9 @@ App.dpt.pool = (() => {
       shots = (ss || []).filter(s => order.has(s.batchId))
         .sort((a, b) => order.get(a.batchId) - order.get(b.batchId) || App.util.naturalCompare(a.label, b.label));
       for (const sh of shots) analyzeShot(sh, batchOf(sh).roles);
+      name = (await tx('meta', 'readonly', st => st.get('name'))) || '';
     } catch (e) { report(e); }
+    App.events.emit('pool-renamed', name);
     App.events.emit('pool-changed');
   }
 
@@ -246,13 +260,17 @@ App.dpt.pool = (() => {
 
   // ---------------------------------------------------------------- export / import
   function exportJson() {
-    return JSON.stringify({ app: 'dpt-pool', version: 1, settings, batches, shots: shots.map(strip) });
+    return JSON.stringify({ app: 'dpt-pool', version: 1, name, settings, batches, shots: shots.map(strip) });
   }
-  /** Add the batches of an exported pool that are not in it yet; resolves to addWarnings() for the new shots. */
+  /**
+   * Add the batches of an exported pool that are not in it yet; resolves to addWarnings() for the new shots.
+   * The file's name is taken over when this pool has none (or is replaced).
+   */
   async function importJson(text, replace = false) {
     const o = JSON.parse(text);
     if (o.app !== 'dpt-pool') throw new Error('not a DPT pool file');
     if (replace) await clear();
+    if (o.name && !name) await setName(o.name);
     const known = new Set(batches.map(b => b.id)), bs = o.batches.filter(b => !known.has(b.id));
     const byBatch = new Map(bs.map(b => [b.id, []]));
     for (const s of o.shots) if (byBatch.has(s.batchId)) byBatch.get(s.batchId).push(Object.assign({}, s));
@@ -263,6 +281,7 @@ App.dpt.pool = (() => {
   }
 
   return {
+    get name() { return name; }, setName,
     get batches() { return batches; }, get shots() { return shots; }, get settings() { return settings; },
     restore, draft, addDraft, updateBatch, fillParam, removeBatch, updateShots, clear, setSettings,
     param, guessParams, addWarnings, shotCurrent, paramKeys, edgeKeys, rows, exportJson, importJson, batchOf,

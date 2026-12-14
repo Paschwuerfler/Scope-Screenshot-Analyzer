@@ -183,7 +183,13 @@ click to pin it, <kbd>Esc</kbd> to unpin):
 - **Trend**: one metric (Y) against a numeric parameter (X), one line and marker shape per value of
   *Group by* (e.g. one line per Rg). Pick a parameter in the **+** select next to it to split further:
   *SC* + *RHR* gives one line per pair (SC = 0 · RHR = 100, SC = 0 · RHR = 200, …); *none* removes a
-  key. The legend lists the first 8 lines, and any lines after those are grey. **Log X** (<kbd>L</kbd>) helps with geometric current steps.
+  key. When a line still mixes folders whose other parameters differ (e.g. *Group by VCC* while RHR
+  also varies, so the line zigzags between setups), an amber **Split by RHR** button appears; it (or
+  <kbd>G</kbd>) adds that one key. It names only the parameter that separates the curves most, and
+  only when its curves differ by at least 5 % of the Y range and twice the shot-to-shot scatter
+  (tooltip: the gap). After a split the next key is judged on the finer lines; parameters that barely
+  move the curves are never suggested. For a single line, click one of its points: the popup lists **Split this line by** every parameter that still varies along that line, ranked by its gap on that line alone (no thresholds; faded = within twice the shot-to-shot scatter, may be noise). The legend lists the lines currently drawn (a filter or hidden shots drop the others; colours stay), up to 8 in colour, any after those grey. **Log X** (<kbd>L</kbd>) helps with geometric current steps.
+  **Lines** (<kbd>P</kbd>) off draws a point cloud without connecting lines.
   Points with a yellow dot have a warning. **Repeats**: shots with the same shot name (S01, S02, …)
   and identical folder parameters, e.g. one setup measured three times into three folders, are
   drawn as one point at the mean with error bars (± σ or min–max, in Y and in the measured
@@ -230,7 +236,9 @@ again), and come back with **Unhide** on the folder, **Unhide all** above the po
 with identical parameters into one entry (*2 runs*, the folder names under it) with the shots merged
 by name (*S05 ×2*, mean current); its checkbox and Hide act on all of them, Edit and × need the
 single folders (untick it). **Folders only** hides the shot lists and shows one compact entry per
-folder with its current range.
+folder with its current range. Drag the right edge of the pool list to make it wider (or focus it
+and use <kbd>←</kbd> <kbd>→</kbd>; double-click resets); long folder names that still don't fit end in
+*…* and show in full on hover.
 
 While a **filter** is set, every folder shows how many of its shots still pass (*6/20*, amber when
 only some pass, blue when all do, the folder struck through when none does) and the current range
@@ -238,12 +246,17 @@ of those shots (*Filter: 6 of 20 shots · I 10 A – 43.8 A*), so you can see wh
 filter still lets through and why. **Export pool** saves raw data
 and parameters to a `.json` file (drop it onto the page or use **Import pool** on another computer).
 
+**Pool name**: the field next to *DPT Sweep* at the top (click it or press <kbd>N</kbd>, Enter applies,
+Esc reverts). It is shown in the browser tab, saved with the pool, written into the export and used
+as the export file name. Importing a pool file takes over its name when the current pool has none;
+**Clear pool** removes the name too.
+
 **Metrics** (per edge; levels are measured per edge, because the off-state level moves with
 current and the on-state level can settle slowly):
 
 | Metric | Definition |
 |---|---|
-| Levels, swing | median before the edge, and median of the second half of the time until the next edge (or record end) |
+| Levels, swing | median before the edge, and median of the second half of the time until the next edge (or record end). The stretch ends where the neighbouring edge starts to move, so a slow turn-off right after a short on-time (low current) does not pull the level down |
 | Slew rate 10–90 % / 20–80 % | 0.8 (0.6) × swing / time between the two level crossings |
 | Rise / fall time | time between the 10 % and 90 % crossings |
 | Peak dv/dt | largest least-squares slope over the *dv/dt window* (default 2 ns) between 10 % and 90 % |
@@ -251,8 +264,9 @@ current and the on-state level can settle slowly):
 | Ringing pk-pk | first oscillation after the 50 % crossing: first peak minus the following valley (smoothed; 0 when there is no reversal larger than 2 % of the swing or 5× the noise) |
 | Ringing frequency | from the spacing of successive peaks and valleys starting at that first peak (half a period each, up to 4 periods, until the next edge or until the ringing dies out); empty when there is less than one full period |
 
-A **!** badge marks shots with no switching edge, possibly clipped data or a level that did not
-settle within the record; hover it for the reason. The windows are set in the **Analysis** box.
+A **!** badge marks shots with no switching edge, possibly clipped data, a level that did not
+settle within the record or an edge that is still under way when the record ends; hover it for
+the reason. The windows are set in the **Analysis** box.
 
 ## Checking / fixing the calibration
 

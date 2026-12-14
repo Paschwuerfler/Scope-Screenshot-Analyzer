@@ -17,6 +17,9 @@
 | DPT sweep page: layout / controls | `dpt.html`, `css/dpt.css`, `js/dpt/ui.js` (views, dialog), `js/dpt/app.js` (actions, `KEYS`) |
 | DPT edge metrics (slew, overshoot, ringing, levels) | `js/dpt/edges.js` (pure maths, tested by `tools/dpt_test.html`) |
 | DPT pool: folder pairing, parameters, persistence, import | `js/dpt/pool.js` |
+| DPT pool name (header field, tab title, export file name) | `pool.name/setName` in `js/dpt/pool.js`, `initName` in `js/dpt/app.js`, `#pool-name` in `dpt.html` |
+| DPT pool list width (draggable, `prefs.poolW` → `--pool-w`) | `initPoolSplitter` in `js/dpt/ui.js`, `#pool-splitter` in `dpt.html` |
 | DPT show / hide (saved checkboxes vs. `tmpHidden` for now), trend point popup, pool list grouping | `js/dpt/ui.js`: `hideShots`/`unhideAll`, `lockTip`, `poolEntries`/`renderPool` |
 | DPT hover / pin highlight, plot repaint cost | `js/dpt/ui.js`: `syncHighlight` → `markRows` + `paintSoon`; `drawOverlay` (curve layer) / `paintOverlay`, `drawTrend` (model) / `paintTrend` |
+| DPT "Split by …" hint (the key that most separates curves still mixed on a trend line; thresholds `SPLIT_MIN`, `SPLIT_NOISE`; per-line ranking in the point popup), Lines toggle (point cloud) | `scoreSplits` / `bestSplit` / `lineSplitHtml` / `renderSplit` / `splitGroups`, `prefs.lines` in `js/dpt/ui.js`; `#btn-split`, `#tgl-lines` in `dpt.html`; keys `g`, `p` |
 | DPT view selects (edge, colour, Y, X, group, repeats) | `onSelect(id, key, redraw)` in `js/dpt/ui.js`: pass only the views that depend on the value; `renderAll` (default) re-lays out the whole table |

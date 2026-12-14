@@ -56,6 +56,9 @@ modules under `App.dpt`:
   Parsed channels (`shot.cols`) and results (`shot.res`) are runtime only, rebuilt on load and when
   the analysis settings change (`pool.setSettings`). Multi-shot changes are saved in one transaction
   (`pool.updateShots`).
+- `pool.name` / `pool.setName`: pool name, IndexedDB store `meta` (key `'name'`, DB version 2), shown in
+  the header field `#pool-name` (`initName` in `js/dpt/app.js`). Renaming emits `'pool-renamed'`, not
+  `'pool-changed'`, so nothing re-renders. Export writes `name`; import adopts it only if the pool has none.
 - `pool.addWarnings(items, skip)`: import checks shown in the batch dialog and after Import pool (sample
   interval of switch node / current differs from the rest of the pool; `res.clipped.sw/cur` from
   `edges.isClipped`, a run of ≥ 8 samples at the record's extreme).
@@ -215,6 +218,7 @@ built-in `CompressionStream`, header JSON + byte planes; `f32` = XOR-delta float
 `q16` = 16-bit delta, max error per column stored and shown as a doc note). A packed blob has type
 `application/x-scope-series-<enc>` and stays packed in IndexedDB after import; `App.series.load`
 reads either form. Exports containing packed blobs carry `version: 2`.
+Full file spec for outside tools / agents (fields, packed binary layout, Python decoder): `docs/SESSION_FORMAT.md`.
 Schema changes: bump `DB_VERSION` in `App.store` and migrate in `onupgradeneeded`; for doc-level
 changes add defaults when restoring in `App.docs.restore`.
 

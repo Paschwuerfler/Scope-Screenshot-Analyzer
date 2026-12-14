@@ -86,6 +86,13 @@
     check(`ringing frequency ${F(f, 'Hz')}`, near(ef2.fRing, f, 0.04), F(ef2.fRing, 'Hz'));
   }
   check('no warnings', !r.warn.length && !er.warn.length && !ef.warn.length, [...r.warn, ...er.warn, ...ef.warn].join('; '));
+  // low-current shot: short plateau, then a turn-off slower than the plateau (V1R32P21 S01..S04)
+  const slow = synth(Object.assign({}, o, { tOff: 200e-9, tf: 300e-9, amp2: 0 }));
+  const [sr, sf] = App.dpt.edges.analyze(slow, null).edges;
+  const sring = firstRing(slow.clean, iOn, 1);
+  check('slow turn-off: rise top level', Math.abs(sr.top - o.top) < 0.3, `${F(sr.top, 'V')} expected ${F(o.top, 'V')}`);
+  check('slow turn-off: rise overshoot', Math.abs(sr.overshoot - (sring.pk - o.top)) < 0.35, `${F(sr.overshoot, 'V')} expected ${F(sring.pk - o.top, 'V')}`);
+  check('slow turn-off: fall slew 10-90', near(sf.slew1090, sw / 300e-9, 0.04), `${R(sf.slew1090)} expected ${R(sw / 300e-9)}`);
 
   lines.push('\n== edge cases');
   const flat = synth(Object.assign({}, o, { top: o.base + 0.3, amp: 0, amp2: 0 }));

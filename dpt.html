@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DPT Sweep</title>
 <!-- ?v=N: same cache-busting number as index.html, bump both on every publish -->
-<link rel="stylesheet" href="css/app.css?v=15">
-<link rel="stylesheet" href="css/dpt.css?v=15">
+<link rel="stylesheet" href="css/app.css?v=16">
+<link rel="stylesheet" href="css/dpt.css?v=16">
 </head>
 <body class="empty">
 
 <header class="toolbar">
   <div class="brand">DPT Sweep</div>
+  <input id="pool-name" class="pool-name" placeholder="Untitled pool" spellcheck="false" autocomplete="off" title="Pool name (N): saved with the pool and in its export; Enter applies, Esc reverts">
   <div class="group">
     <button data-act="add-folder" title="Add a folder of shots (Sxx_C1.CSV, Sxx_C3.CSV, …) as one batch (A)">Add folder</button>
     <button data-act="add-files" title="Add selected CSV files as one batch">Add files</button>
@@ -42,6 +43,7 @@
       <label title="Peak dv/dt: least-squares slope over this time span (longer = less noise, but a lower peak on fast edges)">dv/dt window <input id="set-dvdt" class="num"></label>
       <label title="Overshoot and first oscillation are searched within this time after the 50 % crossing">Ringing window <input id="set-ring" class="num"></label>
     </section>
+    <div id="pool-splitter" class="splitter" tabindex="0" role="separator" aria-orientation="vertical" title="Drag (or ← →) to resize the pool list · double-click: default width"></div>
   </aside>
 
   <section class="plots">
@@ -62,8 +64,10 @@
         <label>Y <select id="sel-metric"></select></label>
         <label>X <select id="sel-x"></select></label>
         <span class="group-by">Group by <span id="sel-groups"></span></span>
+        <button id="btn-split" hidden></button>
         <label>Repeats <select id="sel-repeats" title="Shots with the same shot name and identical folder parameters (e.g. a setup measured three times) become one point: mean with an error bar"><option value="sd">mean ± σ</option><option value="range">mean, min–max</option><option value="off">each shot</option></select></label>
         <button id="tgl-logx" class="toggle" title="Logarithmic X axis (L), useful when the current steps grow geometrically">Log X</button>
+        <button id="tgl-lines" class="toggle" title="Connect the points of each group with a line (P); off = point cloud">Lines</button>
         <span class="sep"></span>
         <button data-act="copy-trend" title="Copy the trend plot as a PNG image">Copy image</button>
       </div>
@@ -133,6 +137,7 @@
   saved in this browser; Export pool moves it to another computer.</p>
   <table>
     <tr><td><kbd>A</kbd></td><td>Add folder</td></tr>
+    <tr><td><kbd>N</kbd></td><td>Rename the pool (name at the top; saved in the pool export)</td></tr>
     <tr><td><kbd>E</kbd> / <kbd>Shift</kbd>+<kbd>E</kbd></td><td>Next / previous edge (rise 1, fall 1, …)</td></tr>
     <tr><td><kbd>F</kbd></td><td>Fit overlay to the whole edge</td></tr>
     <tr><td><kbd>←</kbd> <kbd>→</kbd> · <kbd>+</kbd> <kbd>−</kbd></td><td>Pan · zoom the overlay time axis</td></tr>
@@ -140,11 +145,13 @@
     <tr><td><kbd>/</kbd></td><td>Filter shots (table and both plots), e.g. <code>I~10A</code> (around 10 A, ±10 %), <code>I~10A±2A</code>, <code>I=8..12A</code>, <code>I&gt;5A</code>, <code>RHR=330</code>, <code>33045</code> (folder / shot name); <kbd>Esc</kbd> clears</td></tr>
     <tr><td><kbd>O</kbd></td><td>Open the hovered shot (else the pinned shots) in the scope view</td></tr>
     <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>Hide the pinned shots (else the hovered one) for now / unhide all. Hidden for now = left out of plots and table until Unhide or a reload; the checkboxes are the saved choice</td></tr>
+    <tr><td><kbd>G</kbd></td><td>Split by the suggested parameter (the amber <b>Split by …</b> button, shown when lines still mix folders whose curves clearly differ)</td></tr>
+    <tr><td><kbd>P</kbd></td><td>Trend: lines on / off (point cloud)</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Unpin all shots</td></tr>
     <tr><td>Hover / click</td><td>Hover a curve, point or row to highlight that shot everywhere; click to pin it. Clicking a trend point also keeps its tooltip open with Hide folder (the folders of that point), Open and Show in list; on a repeat point, pick the run to open or <b>All in one plot</b> (switch node of up to 4 runs as C1..C4, aligned at the edge, no current)</td></tr>
     <tr><td>Double-click</td><td>On a trend point: scroll the folder list to that shot, so its folder parameters are in view</td></tr>
     <tr><td>Right-click</td><td>On a shot (list, plot, table row): open it in the scope view, zoomed to the selected edge with cursors at 10 / 90 %, hide it or its folder for now, or show it in the folder list</td></tr>
-    <tr><td>Folder list</td><td><b>Hide</b> / <b>Unhide</b> per folder, <b>Unhide all</b> at the top; <b>Collapse repeats</b> merges folders with identical parameters into one entry; <b>Folders only</b> hides the shot lists. With a filter set, each folder shows how many of its shots pass (e.g. 6/20) and their current range</td></tr>
+    <tr><td>Folder list</td><td><b>Hide</b> / <b>Unhide</b> per folder, <b>Unhide all</b> at the top; <b>Collapse repeats</b> merges folders with identical parameters into one entry; <b>Folders only</b> hides the shot lists. Drag the list's right edge to widen it (double-click: default). With a filter set, each folder shows how many of its shots pass (e.g. 6/20) and their current range</td></tr>
   </table>
   <h4>Metrics (per edge, between the levels before and after it)</h4>
   <table>
@@ -159,13 +166,13 @@
   <div class="dialog-actions"><button data-act="close">Close</button></div>
 </dialog>
 
-<script src="js/util.js?v=15"></script>
-<script src="js/series.js?v=15"></script>
-<script src="js/loaders.js?v=15"></script>
-<script src="js/dpt/edges.js?v=15"></script>
-<script src="js/dpt/pool.js?v=15"></script>
-<script src="js/dpt/plot.js?v=15"></script>
-<script src="js/dpt/ui.js?v=15"></script>
-<script src="js/dpt/app.js?v=15"></script>
+<script src="js/util.js?v=16"></script>
+<script src="js/series.js?v=16"></script>
+<script src="js/loaders.js?v=16"></script>
+<script src="js/dpt/edges.js?v=16"></script>
+<script src="js/dpt/pool.js?v=16"></script>
+<script src="js/dpt/plot.js?v=16"></script>
+<script src="js/dpt/ui.js?v=16"></script>
+<script src="js/dpt/app.js?v=16"></script>
 </body>
 </html>

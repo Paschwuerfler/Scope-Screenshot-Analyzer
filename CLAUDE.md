@@ -41,6 +41,9 @@ own setup by coding with an agent. Keep its code plain and its assumptions expli
   (`tools/samples.js`), CSVs, DPT folder `NOR45A24/`, large pool `V2_DPT_Pool_30_10_Latest.json` (perf tests).
 - `docs/ARCHITECTURE.md` (data model, data flow, coordinates, OCR, persistence) and `docs/EXTENDING.md`
   (new scope layout, measurement, samples): read before larger changes. Change map: @docs/CHANGE_MAP.md
+- `docs/SESSION_FORMAT.md` / `docs/DPT_POOL_FORMAT.md`: standalone specs of the analyzer session and DPT pool
+  export JSON (for outside tools/agents); keep in step with `exportSession` (`js/state.js`), `pack`
+  (`js/series.js`) and `exportJson`/`parseShot` (`js/dpt/pool.js`).
 
 ## Instruments and data
 No live connection to any instrument (no USB/serial/VISA/LAN). Inputs are files exported from the scope:
@@ -52,7 +55,7 @@ No live connection to any instrument (no USB/serial/VISA/LAN). Inputs are files 
 - **DPT folders**: one file per channel `Sxx_C<n>.CSV`. The user's standard wiring is C1 = switch node,
   C3 = current probe (the defaults; changeable per folder). Adding a folder or pool warns when the sample
   rate differs from the pool or a channel is clipped (`pool.addWarnings`). The current probe must be set to unit A on the scope so the export reads `C3 in A`; the shot
-  current is the plain mean of that column. Pool files: JSON `{app: 'dpt-pool', version: 1}`.
+  current is the plain mean of that column. Pool files: JSON `{app: 'dpt-pool', version: 1, name}`.
 - **Storage** is per browser and machine: IndexedDB `scope-screenshot-analyzer` (session) and
   `scope-dpt-pool`, localStorage `dpt-prefs`. Moving data: Export/Import session or pool.
 

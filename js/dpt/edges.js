@@ -124,6 +124,20 @@ App.dpt.edges = (() => {
     return (ext.length - 1) / (2 * (ext[ext.length - 1] - ext[0]) * dt);
   }
 
+  /**
+   * Where a neighbouring edge leaves the settled level. Coarse edge indices sit at the 30 / 70 %
+   * point, so a slow neighbour (low-current turn-off: dv/dt = I / Coss) leaves a long ramp inside
+   * the stretch used for the level median and drags the level towards it. Scans from the
+   * neighbour's index j towards the edge (step -1: next edge, +1: previous edge) while `ramp(k)`
+   * (the sample is more than 10 % of the global swing away from the level, on the neighbour's
+   * side), then moves half the scanned ramp further, because the ramp starts before that band.
+   */
+  function levelEnd(j, stop, step, ramp) {
+    let k = j;
+    while (k !== stop && ramp(k)) k += step;
+    return k === stop ? j : Math.round(k + 0.5 * (k - j));
+  }
+
   /** Time (fractional sample index) where v crosses level L, scanning from i in direction step. */
   function crossing(v, L, i, step, dir, limA, limB) {
     // dir = +1: rising through L. Scanning backwards we look for the last sample below L,
@@ -162,15 +176,21 @@ App.dpt.edges = (() => {
       const { dir, i } = E[k], kind = dir > 0 ? 'rise' : 'fall';
       const a = k ? E[k - 1].i : 0, b = k < E.length - 1 ? E[k + 1].i : n - 1;
       const e = { kind, n: ++count[kind], warn: [] };
-      // settled levels: before the edge (leaving out the 15 % next to it) and the second half after it
-      const preLen = i - a, postLen = b - i;
+      // settled levels: before the edge (leaving out the 15 % next to it) and the second half after
+      // it, each stretch ending where the neighbouring edge starts to move (levelEnd)
+      const band = 0.1 * (found.hi - found.lo);
+      const yTop = dir > 0 ? found.hi : found.lo, yBase = dir > 0 ? found.lo : found.hi;
+      const aL = k ? levelEnd(a, i, 1, j => dir * (s[j] - yBase) > band) : a;
+      const bL = k < E.length - 1 ? levelEnd(b, i, -1, j => dir * (yTop - s[j]) > band) : b;
+      const preLen = i - aL, postLen = bL - i;
       if (preLen < 40 || postLen < 40) e.warn.push('edge too close to the record start/end or the neighbouring edge');
-      e.base = medianOf(v, a + 0.3 * preLen, i - Math.max(5, 0.15 * preLen));
-      e.top = medianOf(v, i + 0.5 * postLen, b - 0.1 * postLen);
+      e.base = medianOf(v, aL + 0.3 * preLen, i - Math.max(5, 0.15 * preLen));
+      e.top = medianOf(v, i + 0.5 * postLen, bL - 0.1 * postLen);
       const topEarly = medianOf(v, i + 0.3 * postLen, i + 0.5 * postLen);
       e.swing = e.top - e.base;
       if (!(Math.abs(e.swing) > 10 * out.sigma) || Math.sign(e.swing) !== dir) { e.warn.push('levels around the edge unclear'); out.edges.push(e); continue; }
       if (Math.abs(topEarly - e.top) > 0.05 * Math.abs(e.swing)) e.warn.push('final level not settled within the record');
+      else if (dir * (yTop - e.top) > 2 * band) e.warn.push('edge not complete within the record (final level > 20 % of the swing short)');
       const L = p => e.base + p * e.swing;
       // t50 near the coarse edge, then the other levels outwards from it (on raw samples)
       const x50 = crossing(v, L(0.5), i, -1, dir, a, b);
